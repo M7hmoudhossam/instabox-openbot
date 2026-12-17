@@ -16,7 +16,14 @@ if ! command -v docker >/dev/null 2>&1; then
   sudo systemctl enable --now docker 2>/dev/null || sudo service docker start || true
 fi
 say "Docker check"
-docker info >/dev/null 2>&1 || { echo "Docker daemon is not running."; exit 1; }
+DOCKER="docker"
+if ! docker info >/dev/null 2>&1; then
+  if sudo -n docker info >/dev/null 2>&1; then
+    DOCKER="sudo docker"
+  else
+    echo "Docker daemon is not running."; exit 1
+  fi
+fi
 
 # Electron sandbox needs unprivileged user namespaces
 if [ -w /proc/sys/kernel/unprivileged_userns_clone ]; then
@@ -29,12 +36,12 @@ mkdir -p "$HOME/openbot" && cd "$HOME/openbot"
 curl -fsSLO https://raw.githubusercontent.com/openbot-hub/openbot/main/docker/seccomp.json
 
 say "Pulling OpenBot image (~1.6 GB, first time only - be patient)"
-docker pull ghcr.io/openbot-hub/openbot:latest
+$DOCKER pull ghcr.io/openbot-hub/openbot:latest
 
 say "Starting OpenBot (data in /data/openbot - persistent disk)"
-docker rm -f openbot >/dev/null 2>&1 || true
+$DOCKER rm -f openbot >/dev/null 2>&1 || true
 mkdir -p /data/openbot
-docker run -d --name openbot --restart unless-stopped \
+$DOCKER run -d --name openbot --restart unless-stopped \
   --security-opt seccomp="$HOME/openbot/seccomp.json" \
   --security-opt no-new-privileges:true \
   --shm-size 1g --stop-timeout 60 \
@@ -59,27 +66,27 @@ cat > /data/wake/index.html <<'HTML'
 </body>
 </html>
 HTML
-docker rm -f wake >/dev/null 2>&1 || true
-docker run -d --name wake --restart unless-stopped -p 8080:80 \
+$DOCKER rm -f wake >/dev/null 2>&1 || true
+$DOCKER run -d --name wake --restart unless-stopped -p 8080:80 \
   -v /data/wake:/usr/share/nginx/html:ro nginx:alpine >/dev/null
 
 # ---------- 4) Verify ----------
 say "Waiting for OpenBot to come up"
 sleep 12
-if [ "$(docker inspect -f '{{.State.Running}}' openbot 2>/dev/null)" != "true" ]; then
+if [ "$($DOCKER inspect -f '{{.State.Running}}' openbot 2>/dev/null)" != "true" ]; then
   echo "!! OpenBot container stopped. Last logs:"
-  docker logs --tail 40 openbot || true
+  $DOCKER logs --tail 40 openbot || true
   exit 1
 fi
 curl -fsS -o /dev/null http://127.0.0.1:8080/ && echo "wake endpoint: OK"
 
 say "Done"
-docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
-cat <<'TXT'
+$DOCKER ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+cat <<TXT
 
 Next steps:
   1) Sign in to OpenBot:
-       docker exec -it openbot openbot login
+       $DOCKER exec -it openbot openbot login
   2) Publish port 8080 (dashboard -> Ports -> 8080 -> public) to get your wake URL.
   3) Open https://openbot.run/app and pick this server.
 TXT
